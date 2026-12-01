@@ -5,8 +5,9 @@
 
 const { Module } = require("../main");
 const config = require("../config");
-const { setVar, delVar } = require("./manage");
+const { setVar } = require("./manage");
 const context = require("../core/context");
+const { getGroupName } = require("../core/store");
 const { isAndroidBrowser } = require("../core/session/socket-options");
 const { extractViewOnce } = require("./utils/viewonce");
 const { getString } = require("./utils/lang");
@@ -64,7 +65,7 @@ Module(
     }
 
     if (arg.toLowerCase() === "off") {
-      await delVar("VV_AUTO_JID");
+      await setVar("VV_AUTO_JID", "");
       return await m.sendReply(Lang.OFF);
     }
 
@@ -95,10 +96,11 @@ Module({ on: "text", fromMe: true }, async (m) => {
 
 async function forward(m, target, vv, msgId, origSender) {
   const sourceChat = m.jid;
+  const isGroup = sourceChat.endsWith("@g.us");
   const info = Lang.INFO.format(
     origSender.split("@")[0],
-    sourceChat.endsWith("@g.us") ? Lang.GROUP : "",
-    sourceChat.split("@")[0]
+    isGroup ? Lang.GROUP : "",
+    (isGroup && (await getGroupName(m.client, sourceChat))) || sourceChat.split("@")[0]
   );
 
   if (vv.isText) {
@@ -119,7 +121,6 @@ async function forward(m, target, vv, msgId, origSender) {
   await m.forwardMessage(target, fake, options);
 }
 
-// same-chat mode: re-send it quoting the original, no info header
 async function resend(m, vv, msgId, origSender) {
   const quote = { stanzaId: msgId, participant: origSender, quotedMessage: m.data.message };
   if (vv.isText) {

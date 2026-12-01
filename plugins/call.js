@@ -9,11 +9,12 @@ const config = require("../config");
 const context = require("../core/context");
 const { botIds, ownerTarget } = require("../core/identity");
 const { callsFor } = require("../core/calls/manager");
+const { maleVoices, femaleVoices, resolveVoice } = require("../core/calls/voices");
 const audio = require("../core/calls/audio");
 const video = require("../core/calls/video");
 const { createScreen, liveMessage, outgoingInstruction, END_OUTGOING } = require("../core/session/features/call-screen");
 const { helpPrefix } = require("../core/plugins/registry");
-const { setVar } = require("./manage");
+const { setVar, delVar } = require("./manage");
 const { getString } = require("./utils/lang");
 const { saveMedia, deleteMedia, mediaRef } = require("../core/db/models/media");
 const Lang = getString("call");
@@ -23,6 +24,28 @@ const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
 const EDIT_WINDOW_MS = 14 * 60 * 1000;
 
 const p = (text) => text.replaceAll("{p}", helpPrefix());
+const voiceHelp = (text, ...args) => p(`${text.format(...args).trimEnd()}\n\n${Lang.AI_VOICE_HELP}`);
+
+async function changeVoice(message, value) {
+  const name = value.toLowerCase();
+  if (!name || name === "list") {
+    const current = resolveVoice(config.CALL_AI_VOICE) || Lang.AI_VOICE_DEFAULT;
+    return await message.sendReply(p(Lang.AI_VOICE_LIST).format(
+      current,
+      maleVoices.join(", "),
+      femaleVoices.join(", "),
+    ));
+  }
+  if (name === "default") {
+    await delVar("CALL_AI_VOICE", false, { global: false });
+    const inherited = resolveVoice(config.CALL_AI_VOICE);
+    return await message.sendReply(inherited ? Lang.AI_VOICE_SET.format(inherited) : Lang.AI_VOICE_RESET);
+  }
+  const voice = resolveVoice(value);
+  if (!voice) return await message.sendReply(p(Lang.AI_VOICE_INVALID));
+  await setVar("CALL_AI_VOICE", voice, false);
+  return await message.sendReply(Lang.AI_VOICE_SET.format(voice));
+}
 
 function pickTarget(message, arg) {
   const digits = arg.replace(/[^0-9]/g, "");
@@ -71,7 +94,7 @@ function aiCall({ message, bot, call, target, task, calling, sentKey }) {
   const screen = createScreen(bot, call, {
     instruction: outgoingInstruction(sock.user?.name, task),
     tool: END_OUTGOING,
-    opening: "The call was just answered. Say who you are and why you are calling.",
+    opening: "The call was just answered. Open it the way your instructions say.",
     onTurn: () => report?.update(withTranscript(here ? head : Lang.AI_REPORT.format(number))),
   });
 
@@ -88,9 +111,13 @@ function aiCall({ message, bot, call, target, task, calling, sentKey }) {
       recorded += pcm.length;
     });
     setTimeout(async () => {
-      if (call.ended || (await screen.start()) || !screen.error) return;
-      await message.sendReply(Lang.AI_FAILED.format(screen.error));
-      await call.hangup();
+      try {
+        if (call.ended || (await screen.start()) || !screen.error) return;
+        await call.hangup();
+        await message.sendReply(Lang.AI_FAILED.format(screen.error));
+      } catch (err) {
+        config.logger.warn({ err }, "ai call could not be started");
+      }
     }, 1000);
   });
 
@@ -121,10 +148,15 @@ Module(
     use: "owner",
   },
   async (message, match) => {
+    const arg = (match[1] || "").trim();
+    const voice = arg.match(/^voice(?:\s+(.*))?$/is);
+    if (voice) return await changeVoice(message, voice[1]?.trim() || "");
+
     const bot = context.current()?.bot;
     if (!bot) return;
     const manager = callsFor(bot);
-    const arg = (match[1] || "").trim();
+
+    if (/^help$/i.test(arg)) return await message.sendReply(voiceHelp(Lang.HELP));
 
     if (/^(end|stop|hangup)$/i.test(arg)) {
       const calls = manager.active();
@@ -132,6 +164,9 @@ Module(
       await Promise.all(calls.map((c) => c.hangup()));
       return await message.sendReply(Lang.HUNG_UP.format(calls.length));
     }
+
+    if (!(await manager.available())) return await message.sendReply(Lang.UNAVAILABLE);
+    if (!arg && !message.reply_message) return await message.sendReply(voiceHelp(Lang.HELP));
 
     const ai = arg.match(/^(.*?)(?:^|\s)ai(?:\s+(.*))?$/is);
     const target = pickTarget(message, ai ? ai[1] : arg);
@@ -165,6 +200,7 @@ Module(
       call = await manager.call(target, { video: isVideo });
     } catch (err) {
       const reasons = {
+        UNAVAILABLE: Lang.UNAVAILABLE,
         NOT_ON_WA: Lang.NOT_ON_WA.format(display(target)),
         BAD_TARGET: p(Lang.NO_TARGET),
         NO_LID: Lang.NO_LID,
@@ -174,13 +210,17 @@ Module(
       return await message.sendReply(reasons[err.code] || Lang.FAILED.format(err.message));
     }
     let status = (isVideo ? Lang.CALLING_VIDEO : Lang.CALLING).format(display(target));
-    const sent = await message.sendReply(status);
-    if (task) return aiCall({ message, bot, call, target, task, calling: status, sentKey: sent.key });
+    const sending = message.sendReply(status);
+    const sentKey = sending.then((sent) => sent.key);
+    if (task) {
+      aiCall({ message, bot, call, target, task, calling: status, sentKey });
+      return await sentKey;
+    }
     const sentAt = Date.now();
     let edits = Promise.resolve();
     const show = (text) => {
       edits = edits
-        .then(() => message.edit(text, message.jid, sent.key))
+        .then(async () => message.edit(text, message.jid, await sentKey))
         .then(
           () => true,
           (err) => (config.logger.warn({ err }, "call status could not be edited"), false),
@@ -243,14 +283,16 @@ Module(
       await message.client.sendMessage(to, { audio: voice, mimetype: "audio/ogg; codecs=opus", ptt: true });
     });
 
-    if (!isVideo) return;
     // the phone rings while the video is encoded
-    prepared = prepareVideo(source).catch(async (err) => {
-      config.logger.warn({ err }, "call video could not be encoded");
-      await call.hangup();
-      await message.sendReply(Lang.BAD_VIDEO);
-      return null;
-    });
+    if (isVideo) {
+      prepared = prepareVideo(source).catch(async (err) => {
+        config.logger.warn({ err }, "call video could not be encoded");
+        await call.hangup();
+        await message.sendReply(Lang.BAD_VIDEO);
+        return null;
+      });
+    }
+    await sentKey;
   },
 );
 
@@ -289,7 +331,7 @@ Module(
 
     switch (action.toLowerCase()) {
       case "":
-        return await say(
+        return await message.sendReply(voiceHelp(
           Lang.VOICEMAIL_HELP,
           status(config.CALL_VOICEMAIL === true),
           config.CALL_VOICEMAIL_DELAY || "15",
@@ -298,7 +340,9 @@ Module(
             ? Lang.VOICEMAIL_GREETING_AUDIO
             : config.CALL_VOICEMAIL_GREETING || Lang.VOICEMAIL_GREETING,
           status(config.CALL_VOICEMAIL_AI === true),
-        );
+        ));
+      case "voice":
+        return await changeVoice(message, value);
       case "ai": {
         const state = value.toLowerCase();
         if (state === "off") {
