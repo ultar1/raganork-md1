@@ -249,6 +249,10 @@ PORT=3000                 # port of that web server
 RENDER_API_KEY=           # Render only: lets `.update` redeploy the service
 ```
 
+#### Telegram and Heroku alerts (optional)
+
+Set `TELEGRAM_BOT_TOKEN` to a **newly rotated** Telegram bot token. The original alert recipient and channel IDs are built-in defaults; override them with `TELEGRAM_USER_ID` or `TELEGRAM_CHANNEL_ID` if needed. On Heroku, set `HEROKU_API_KEY` and `HEROKU_APP_NAME` (or `APP_NAME`) to enable the persisted 24-hour logout-alert cooldown and delayed dyno restart. `RESTART_DELAY_MINUTES` defaults to `1`.
+
 Use `.mem` to see the bot's memory usage. On container platforms where every MB counts, running `node --max-old-space-size=384 index.js` directly instead of `npm start` skips the PM2 daemon (~50-70 MB).
 
 ## Health and status

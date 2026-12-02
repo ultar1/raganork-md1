@@ -7,15 +7,27 @@ const fs = require("fs");
 
 const MAX_BUFFER_BYTES = 512 * 1024;
 const MAX_FILE_READ_BYTES = 2 * 1024 * 1024;
+const MAX_PENDING_LINE_CHARS = 64 * 1024;
 
 const buffers = { out: [], err: [] };
 const sizes = { out: 0, err: 0 };
+const pendingLines = { out: "", err: "" };
+const lineListeners = new Set();
 let installed = false;
 
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 
+function toText(chunk) {
+  if (typeof chunk === "string") return chunk;
+  if (Buffer.isBuffer(chunk)) return chunk.toString("utf8");
+  if (ArrayBuffer.isView(chunk)) {
+    return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("utf8");
+  }
+  return String(chunk);
+}
+
 function push(kind, chunk) {
-  const text = typeof chunk === "string" ? chunk : Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+  const text = toText(chunk);
   if (!text) return;
   const stamped = `[${new Date().toISOString()}] ${text}`;
   buffers[kind].push(stamped);
@@ -25,11 +37,33 @@ function push(kind, chunk) {
   }
 }
 
+function notifyLines(kind, chunk) {
+  const parts = `${pendingLines[kind]}${toText(chunk)}`.split(/\r?\n/);
+  pendingLines[kind] = parts.pop() || "";
+  if (pendingLines[kind].length > MAX_PENDING_LINE_CHARS) {
+    pendingLines[kind] = pendingLines[kind].slice(-MAX_PENDING_LINE_CHARS);
+  }
+  for (const line of parts) {
+    for (const listener of lineListeners) {
+      try {
+        listener(line, kind);
+      } catch {}
+    }
+  }
+}
+
+function onLine(listener) {
+  if (typeof listener !== "function") throw new TypeError("Log line listener must be a function");
+  lineListeners.add(listener);
+  return () => lineListeners.delete(listener);
+}
+
 function hook(stream, kind) {
   const original = stream.write.bind(stream);
   stream.write = (chunk, ...rest) => {
     try {
       push(kind, chunk);
+      notifyLines(kind, chunk);
     } catch {}
     return original(chunk, ...rest);
   };
@@ -76,4 +110,4 @@ function getLogs(kind, lines = 300, env = process.env) {
   return { text: lastLines(buffers[kind].join(""), lines), source: "memory" };
 }
 
-module.exports = { install, getLogs, _push: push };
+module.exports = { install, getLogs, onLine, _push: push };

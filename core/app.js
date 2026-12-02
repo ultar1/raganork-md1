@@ -5,6 +5,7 @@
 
 const http = require("http");
 const lifecycle = require("./lifecycle");
+const alerts = require("./alerts");
 const config = require("../config");
 const { SESSION, logger } = config;
 const { initializeDatabase } = require("./database");
@@ -59,6 +60,8 @@ function createServer(manager) {
 
 async function boot() {
   lifecycle.install();
+  alerts.install();
+  await alerts.initialize();
 
   ensureTempDir();
   startTempSweeper();
