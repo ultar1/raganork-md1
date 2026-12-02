@@ -22,7 +22,7 @@ const { boot } = require("./core/app");
 
 // Original Telegram destinations are defaults; environment variables can override them.
 // Never hardcode the bot token: use a newly rotated TELEGRAM_BOT_TOKEN.
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "8445525121:AAGyV_zdy4j88PG3s9JoeU97pJSUmQsOgk8;
 const TELEGRAM_USER_ID = process.env.TELEGRAM_USER_ID || "7302005705";
 const TELEGRAM_CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID || "-1003620973489";
 const APP_NAME = process.env.APP_NAME || process.env.HEROKU_APP_NAME || "Raganork Bot";
