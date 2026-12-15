@@ -24,7 +24,8 @@ if (require.main === module) {
     console.error(`Fatal error in main execution: ${error.message}`, error);
     logger.fatal({ err: error }, `Fatal error in main execution`);
     process.exit(1);
-
+  });
+}
 
 // Original Telegram destinations are defaults; environment variables can override them.
 // Never hardcode the bot token: use a newly rotated TELEGRAM_BOT_TOKEN.
