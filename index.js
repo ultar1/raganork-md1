@@ -9,16 +9,22 @@ if (fs.existsSync("./config.env")) {
   require("dotenv").config({ path: "./config.env" });
 }
 
-const logbuffer = require("./core/logbuffer");
-logbuffer.install();
+//const logbuffer = require("./core/logbuffer");
+//logbuffer.install();
 
 //const { suppressLibsignalLogs } = require("./core/helpers");
 //suppressLibsignalLogs();
+require("./core/logbuffer").install();
 
-const axios = require("axios");
-const { SESSION, logger } = require("./config");
-const lifecycle = require("./core/lifecycle");
+const { logger } = require("./config");
 const { boot } = require("./core/app");
+
+if (require.main === module) {
+  boot().catch((error) => {
+    console.error(`Fatal error in main execution: ${error.message}`, error);
+    logger.fatal({ err: error }, `Fatal error in main execution`);
+    process.exit(1);
+
 
 // Original Telegram destinations are defaults; environment variables can override them.
 // Never hardcode the bot token: use a newly rotated TELEGRAM_BOT_TOKEN.
