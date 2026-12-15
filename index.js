@@ -1,7 +1,7 @@
 // Copyright (C) 2021-2026 Sourav K (souravkl11)
 //
-// Part of Raganork-MD, free software under version 3 of the GNU General Public
-// License with additional terms. See the LICENSE and NOTICE files.
+// Part of Raganork-MD, free software under version 3 of the GNU General
+// Public License with additional terms. See the LICENSE and NOTICE files.
 
 const path = require("path");
 const fs = require("fs");
@@ -9,23 +9,13 @@ if (fs.existsSync("./config.env")) {
   require("dotenv").config({ path: "./config.env" });
 }
 
-//const logbuffer = require("./core/logbuffer");
-//logbuffer.install();
-
-//const { suppressLibsignalLogs } = require("./core/helpers");
-//suppressLibsignalLogs();
-//require("./core/logbuffer").install();
-
-const { logger } = require("./config");
+const axios = require("axios");
+const logbuffer = require("./core/logbuffer");
+const lifecycle = require("./core/lifecycle");
+const { logger, SESSION } = require("./config");
 const { boot } = require("./core/app");
 
-if (require.main === module) {
-  boot().catch((error) => {
-    console.error(`Fatal error in main execution: ${error.message}`, error);
-    logger.fatal({ err: error }, `Fatal error in main execution`);
-    process.exit(1);
-  });
-}
+logbuffer.install();
 
 // Original Telegram destinations are defaults; environment variables can override them.
 // Never hardcode the bot token: use a newly rotated TELEGRAM_BOT_TOKEN.
@@ -108,7 +98,6 @@ async function sendTelegramAlert(text, chatId) {
     );
     return response.data?.result?.message_id ?? null;
   } catch (error) {
-    // Do not log the request URL: Telegram embeds the bot token in it.
     logger.warn(
       { status: error.response?.status, description: error.response?.data?.description },
       `Telegram alert failed for chat ${chatId}`,
@@ -118,7 +107,7 @@ async function sendTelegramAlert(text, chatId) {
 }
 
 async function deleteLastLogoutMessage() {
-  if (!TELEGRAM_BOT_TOKEN || !lastLogoutMessageId) return;
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_USER_ID || !lastLogoutMessageId) return;
   try {
     await axios.post(
       `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteMessage`,
@@ -162,7 +151,6 @@ async function sendInvalidSessionAlert(sessionId = null) {
   if (lastLogoutAlertTime && now - lastLogoutAlertTime < COOLDOWN_MS) return;
   if (logoutAlertInFlight) return logoutAlertInFlight;
 
-  // Prevent duplicate alerts when the same failure is written to both streams.
   lastLogoutAlertTime = now;
   logoutAlertInFlight = (async () => {
     const hour = Number(
@@ -240,7 +228,25 @@ function handleLogLine(line) {
   }
 }
 
-logbuffer.onLine((line) => handleLogLine(line));
+function installLogLineObserver() {
+  let pending = "";
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...rest) => {
+    try {
+      pending += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || "";
+      for (const line of lines) {
+        if (line) handleLogLine(line);
+      }
+    } catch (error) {
+      logger.debug({ err: error }, "Could not inspect log line");
+    }
+    return originalWrite(chunk, ...rest);
+  };
+}
+
+installLogLineObserver();
 
 if (require.main === module) {
   (async () => {
