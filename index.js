@@ -12,8 +12,8 @@ if (fs.existsSync("./config.env")) {
 const logbuffer = require("./core/logbuffer");
 logbuffer.install();
 
-const { suppressLibsignalLogs } = require("./core/helpers");
-suppressLibsignalLogs();
+//const { suppressLibsignalLogs } = require("./core/helpers");
+//suppressLibsignalLogs();
 
 const axios = require("axios");
 const { SESSION, logger } = require("./config");
